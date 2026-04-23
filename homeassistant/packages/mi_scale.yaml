@@ -44,46 +44,44 @@ input_select:
       - male
       - female
 
+# ---------------------------------------------------------------------------
+# Bootstrap flag — lets the defaults automation run exactly once per install.
+# Flip `input_boolean.mi_scale_bootstrap_done` off (and restart) to re-seed.
+# ---------------------------------------------------------------------------
+input_boolean:
+  mi_scale_bootstrap_done:
+    name: "Mi scale - bootstrap seeded"
+    icon: mdi:check-decagram
+
 automation:
   - id: mi_scale_bootstrap_defaults
     alias: "Mi scale: bootstrap profile defaults on first start"
     trigger:
       - platform: homeassistant
         event: start
+    condition:
+      - condition: state
+        entity_id: input_boolean.mi_scale_bootstrap_done
+        state: "off"
     action:
-      # Height: 192 cm (only write if still at input_number's min, i.e. untouched)
-      - if:
-          - condition: numeric_state
-            entity_id: input_number.mi_scale_height_cm
-            below: 101
-        then:
-          - service: input_number.set_value
-            target:
-              entity_id: input_number.mi_scale_height_cm
-            data:
-              value: 192
-      # Birthdate: 1981-08-18 (only if unknown)
-      - if:
-          - condition: state
-            entity_id: input_datetime.mi_scale_birthdate
-            state: "unknown"
-        then:
-          - service: input_datetime.set_datetime
-            target:
-              entity_id: input_datetime.mi_scale_birthdate
-            data:
-              date: "1981-08-18"
-      # Gender: male (only if unknown)
-      - if:
-          - condition: state
-            entity_id: input_select.mi_scale_gender
-            state: "unknown"
-        then:
-          - service: input_select.select_option
-            target:
-              entity_id: input_select.mi_scale_gender
-            data:
-              option: "male"
+      - service: input_number.set_value
+        target:
+          entity_id: input_number.mi_scale_height_cm
+        data:
+          value: 192
+      - service: input_datetime.set_datetime
+        target:
+          entity_id: input_datetime.mi_scale_birthdate
+        data:
+          date: "1981-08-18"
+      - service: input_select.select_option
+        target:
+          entity_id: input_select.mi_scale_gender
+        data:
+          option: "male"
+      - service: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.mi_scale_bootstrap_done
     mode: single
 
 template:
