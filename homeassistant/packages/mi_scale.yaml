@@ -1,0 +1,362 @@
+# Home Assistant package: Mi Body Composition Scale 2 — body composition metrics
+#
+# Drop this file into <config>/packages/mi_scale.yaml and enable packages in
+# configuration.yaml:
+#
+#   homeassistant:
+#     packages: !include_dir_named packages
+#
+# Then Settings → Developer Tools → YAML → "Check Configuration" → "All YAML config".
+#
+# Inputs:
+#   sensor.bathroom_scale_bathroom_scale_weight     (kg)     from Shelly BLE gateway
+#   sensor.bathroom_scale_bathroom_scale_impedance  (ohm)    from Shelly BLE gateway
+#
+# Profile:
+#   Height and birthdate are UI-editable via the "Mi scale - ..." helpers.
+#   Age is recomputed daily from birthdate.
+#
+# Formulas: reverse-engineered Xiaomi / Zepp Life (the same formulas used by
+# the dckiller51/bodymiscale HACS integration). See
+# docs/wiki/shelly-mi-scale-script.md for provenance.
+
+input_number:
+  mi_scale_height_cm:
+    name: "Mi scale - Height"
+    icon: mdi:human-male-height
+    min: 100
+    max: 230
+    step: 0.5
+    unit_of_measurement: cm
+
+input_datetime:
+  mi_scale_birthdate:
+    name: "Mi scale - Date of birth"
+    icon: mdi:cake-variant
+    has_date: true
+    has_time: false
+
+input_select:
+  mi_scale_gender:
+    name: "Mi scale - Gender"
+    icon: mdi:gender-male-female
+    options:
+      - male
+      - female
+
+automation:
+  - id: mi_scale_bootstrap_defaults
+    alias: "Mi scale: bootstrap profile defaults on first start"
+    trigger:
+      - platform: homeassistant
+        event: start
+    action:
+      # Height: 192 cm (only write if still at input_number's min, i.e. untouched)
+      - if:
+          - condition: numeric_state
+            entity_id: input_number.mi_scale_height_cm
+            below: 101
+        then:
+          - service: input_number.set_value
+            target:
+              entity_id: input_number.mi_scale_height_cm
+            data:
+              value: 192
+      # Birthdate: 1981-08-18 (only if unknown)
+      - if:
+          - condition: state
+            entity_id: input_datetime.mi_scale_birthdate
+            state: "unknown"
+        then:
+          - service: input_datetime.set_datetime
+            target:
+              entity_id: input_datetime.mi_scale_birthdate
+            data:
+              date: "1981-08-18"
+      # Gender: male (only if unknown)
+      - if:
+          - condition: state
+            entity_id: input_select.mi_scale_gender
+            state: "unknown"
+        then:
+          - service: input_select.select_option
+            target:
+              entity_id: input_select.mi_scale_gender
+            data:
+              option: "male"
+    mode: single
+
+template:
+  - sensor:
+      # ---------------------------------------------------------------------
+      # Convenience / profile-derived
+      # ---------------------------------------------------------------------
+      - name: "Mi scale Age"
+        unique_id: mi_scale_age
+        unit_of_measurement: "y"
+        icon: mdi:timer-sand
+        state: >-
+          {% set bd_raw = states('input_datetime.mi_scale_birthdate') %}
+          {% if bd_raw in ['unknown', 'unavailable', None] %}
+            {{ none }}
+          {% else %}
+            {# input_datetime returns "YYYY-MM-DD" for date-only mode #}
+            {% set birth = strptime(bd_raw, '%Y-%m-%d') %}
+            {% set today = now() %}
+            {% set age = today.year - birth.year %}
+            {% if (today.month, today.day) < (birth.month, birth.day) %}
+              {% set age = age - 1 %}
+            {% endif %}
+            {{ age }}
+          {% endif %}
+
+      # ---------------------------------------------------------------------
+      # Lean Body Mass (LBM) — Zepp Life mono-frequency formula
+      #   LBM = (H * 9.058 / 100) * (H / 100) + W * 0.32 + 12.226
+      #        - Z * 0.0068 - A * 0.0542
+      #   capped at 98% of body weight.
+      # ---------------------------------------------------------------------
+      - name: "Mi scale LBM"
+        unique_id: mi_scale_lbm
+        unit_of_measurement: kg
+        state_class: measurement
+        icon: mdi:human
+        availability: >-
+          {{ (states('sensor.bathroom_scale_bathroom_scale_weight') | float(0)) > 0
+             and (states('sensor.bathroom_scale_bathroom_scale_impedance') | float(0)) > 0
+             and (states('sensor.mi_scale_age') | float(0)) > 0
+             and (states('input_number.mi_scale_height_cm') | float(0)) > 0 }}
+        state: >-
+          {% set h = states('input_number.mi_scale_height_cm') | float %}
+          {% set w = states('sensor.bathroom_scale_bathroom_scale_weight') | float %}
+          {% set z = states('sensor.bathroom_scale_bathroom_scale_impedance') | float %}
+          {% set a = states('sensor.mi_scale_age') | float %}
+          {% set lbm = (h * 9.058 / 100) * (h / 100) + w * 0.32 + 12.226 - z * 0.0068 - a * 0.0542 %}
+          {{ [lbm, w * 0.98] | min | round(2) }}
+
+      # ---------------------------------------------------------------------
+      # Body fat % — Zepp Life
+      #   male:   adjust = 0.8; coef = 0.98 if w<61 else 1.0
+      #   female: adjust = 9.25 (age<=49) or 7.25; coef depends on weight/height
+      # fat% = (1 - ((LBM - adjust) * coef / W)) * 100
+      # clamp [5, 75]; if >63 -> 75
+      # ---------------------------------------------------------------------
+      - name: "Mi scale Body fat"
+        unique_id: mi_scale_body_fat
+        unit_of_measurement: "%"
+        state_class: measurement
+        icon: mdi:weight
+        availability: "{{ has_value('sensor.mi_scale_lbm') }}"
+        state: >-
+          {% set w = states('sensor.bathroom_scale_bathroom_scale_weight') | float %}
+          {% set lbm = states('sensor.mi_scale_lbm') | float %}
+          {% set a = states('sensor.mi_scale_age') | float %}
+          {% set h = states('input_number.mi_scale_height_cm') | float %}
+          {% set g = states('input_select.mi_scale_gender') %}
+          {% if g == 'male' %}
+            {% set adjust = 0.8 %}
+            {% set coef = 0.98 if w < 61 else 1.0 %}
+          {% else %}
+            {% set adjust = 9.25 if a <= 49 else 7.25 %}
+            {% set coef = 1.0 %}
+            {% if w > 60 %}
+              {% set coef = 0.96 * (1.03 if h > 160 else 1.0) %}
+            {% elif w < 50 %}
+              {% set coef = 1.02 * (1.03 if h > 160 else 1.0) %}
+            {% endif %}
+          {% endif %}
+          {% set fat = (1.0 - ((lbm - adjust) * coef / w)) * 100.0 %}
+          {% set fat = 75 if fat > 63 else fat %}
+          {{ [[fat, 5] | max, 75] | min | round(2) }}
+
+      # ---------------------------------------------------------------------
+      # Water % — Zepp Life: (100 - fat%) * 0.7, with coefficient correction
+      # ---------------------------------------------------------------------
+      - name: "Mi scale Water"
+        unique_id: mi_scale_water
+        unit_of_measurement: "%"
+        state_class: measurement
+        icon: mdi:water-percent
+        availability: "{{ has_value('sensor.mi_scale_body_fat') }}"
+        state: >-
+          {% set fat = states('sensor.mi_scale_body_fat') | float %}
+          {% set water = (100.0 - fat) * 0.7 %}
+          {% set coef = 1.02 if water <= 50 else 0.98 %}
+          {% set water = water * coef %}
+          {% set water = 75 if water >= 65 else water %}
+          {{ [[water, 35] | max, 75] | min | round(2) }}
+
+      # ---------------------------------------------------------------------
+      # Bone mass — base 0.18016894 (male) or 0.245691014 (female)
+      # bone = -(base - LBM * 0.05158); ±0.1 around 2.2; clamp [0.5, 8]
+      # ---------------------------------------------------------------------
+      - name: "Mi scale Bone mass"
+        unique_id: mi_scale_bone_mass
+        unit_of_measurement: kg
+        state_class: measurement
+        icon: mdi:bone
+        availability: "{{ has_value('sensor.mi_scale_lbm') }}"
+        state: >-
+          {% set lbm = states('sensor.mi_scale_lbm') | float %}
+          {% set g = states('input_select.mi_scale_gender') %}
+          {% set base = 0.245691014 if g == 'female' else 0.18016894 %}
+          {% set bone = (base - (lbm * 0.05158)) * -1 %}
+          {% set bone = bone + (0.1 if bone > 2.2 else -0.1) %}
+          {% set high = 5.1 if g == 'female' else 5.2 %}
+          {% set bone = 8.0 if bone > high else bone %}
+          {{ [[bone, 0.5] | max, 8] | min | round(2) }}
+
+      # ---------------------------------------------------------------------
+      # Muscle mass = W - fat_mass - bone_mass
+      # ---------------------------------------------------------------------
+      - name: "Mi scale Muscle mass"
+        unique_id: mi_scale_muscle_mass
+        unit_of_measurement: kg
+        state_class: measurement
+        icon: mdi:arm-flex
+        availability: "{{ has_value('sensor.mi_scale_body_fat') and has_value('sensor.mi_scale_bone_mass') }}"
+        state: >-
+          {% set w = states('sensor.bathroom_scale_bathroom_scale_weight') | float %}
+          {% set fat = states('sensor.mi_scale_body_fat') | float %}
+          {% set bone = states('sensor.mi_scale_bone_mass') | float %}
+          {% set g = states('input_select.mi_scale_gender') %}
+          {% set muscle = w - (fat * 0.01 * w) - bone %}
+          {% set cap = 84 if g == 'female' else 93.5 %}
+          {% set muscle = 120.0 if muscle >= cap else muscle %}
+          {{ [[muscle, 10] | max, 120] | min | round(2) }}
+
+      # ---------------------------------------------------------------------
+      # Protein % = (muscle / W) * 100 - water%
+      # ---------------------------------------------------------------------
+      - name: "Mi scale Protein"
+        unique_id: mi_scale_protein
+        unit_of_measurement: "%"
+        state_class: measurement
+        icon: mdi:food-steak
+        availability: "{{ has_value('sensor.mi_scale_muscle_mass') and has_value('sensor.mi_scale_water') }}"
+        state: >-
+          {% set w = states('sensor.bathroom_scale_bathroom_scale_weight') | float %}
+          {% set muscle = states('sensor.mi_scale_muscle_mass') | float %}
+          {% set water = states('sensor.mi_scale_water') | float %}
+          {% set protein = (muscle / w) * 100.0 - water %}
+          {{ [[protein, 5] | max, 32] | min | round(2) }}
+
+      # ---------------------------------------------------------------------
+      # BMI = W / (H/100)^2
+      # ---------------------------------------------------------------------
+      - name: "Mi scale BMI"
+        unique_id: mi_scale_bmi
+        unit_of_measurement: "kg/m²"
+        state_class: measurement
+        icon: mdi:human-male-height-variant
+        availability: "{{ (states('sensor.bathroom_scale_bathroom_scale_weight') | float(0)) > 0 and (states('input_number.mi_scale_height_cm') | float(0)) > 0 }}"
+        state: >-
+          {% set w = states('sensor.bathroom_scale_bathroom_scale_weight') | float %}
+          {% set h = states('input_number.mi_scale_height_cm') | float %}
+          {% set bmi = w / ((h / 100) ** 2) %}
+          {{ [[bmi, 10] | max, 90] | min | round(2) }}
+
+      # ---------------------------------------------------------------------
+      # BMR (Xiaomi Zepp Life)
+      #   male:   BMR = 877.8 + W*14.916 - H*0.726 - A*8.976
+      #   female: BMR = 864.6 + W*10.2036 - H*0.39336 - A*6.204
+      # ---------------------------------------------------------------------
+      - name: "Mi scale BMR"
+        unique_id: mi_scale_bmr
+        unit_of_measurement: "kcal"
+        state_class: measurement
+        icon: mdi:fire
+        availability: "{{ has_value('sensor.mi_scale_age') and (states('sensor.bathroom_scale_bathroom_scale_weight') | float(0)) > 0 }}"
+        state: >-
+          {% set w = states('sensor.bathroom_scale_bathroom_scale_weight') | float %}
+          {% set h = states('input_number.mi_scale_height_cm') | float %}
+          {% set a = states('sensor.mi_scale_age') | float %}
+          {% set g = states('input_select.mi_scale_gender') %}
+          {% if g == 'male' %}
+            {% set bmr = 877.8 + w * 14.916 - h * 0.726 - a * 8.976 %}
+          {% else %}
+            {% set bmr = 864.6 + w * 10.2036 - h * 0.39336 - a * 6.204 %}
+          {% endif %}
+          {{ [[bmr, 500] | max, 5000] | min | round(0) }}
+
+      # ---------------------------------------------------------------------
+      # Visceral fat — Zepp Life (gender / weight-height branches)
+      # ---------------------------------------------------------------------
+      - name: "Mi scale Visceral fat"
+        unique_id: mi_scale_visceral_fat
+        state_class: measurement
+        icon: mdi:stomach
+        availability: "{{ has_value('sensor.mi_scale_age') and (states('sensor.bathroom_scale_bathroom_scale_weight') | float(0)) > 0 }}"
+        state: >-
+          {% set h = states('input_number.mi_scale_height_cm') | float %}
+          {% set w = states('sensor.bathroom_scale_bathroom_scale_weight') | float %}
+          {% set a = states('sensor.mi_scale_age') | float %}
+          {% set g = states('input_select.mi_scale_gender') %}
+          {% if g == 'male' %}
+            {% if h < w * 1.6 + 63.0 %}
+              {% set v = a * 0.15 + ((w * 305.0) / ((h * 0.0826 * h - h * 0.4) + 48.0) - 2.9) %}
+            {% else %}
+              {% set v = a * 0.15 + (w * (h * -0.0015 + 0.765) - h * 0.143) - 5.0 %}
+            {% endif %}
+          {% else %}
+            {% if w <= h * 0.5 - 13.0 %}
+              {% set v = a * 0.07 + (w * (h * -0.0024 + 0.691) - h * 0.027) - 10.5 %}
+            {% else %}
+              {% set v = a * 0.07 + ((w * 500.0) / ((h * 1.45 + h * 0.1158 * h) - 120.0) - 6.0) %}
+            {% endif %}
+          {% endif %}
+          {{ [[v, 1] | max, 50] | min | round(1) }}
+
+      # ---------------------------------------------------------------------
+      # Metabolic age (Xiaomi Zepp Life)
+      # ---------------------------------------------------------------------
+      - name: "Mi scale Metabolic age"
+        unique_id: mi_scale_metabolic_age
+        unit_of_measurement: "y"
+        state_class: measurement
+        icon: mdi:clock-alert
+        availability: "{{ has_value('sensor.mi_scale_age') and (states('sensor.bathroom_scale_bathroom_scale_weight') | float(0)) > 0 and (states('sensor.bathroom_scale_bathroom_scale_impedance') | float(0)) > 0 }}"
+        state: >-
+          {% set h = states('input_number.mi_scale_height_cm') | float %}
+          {% set w = states('sensor.bathroom_scale_bathroom_scale_weight') | float %}
+          {% set a = states('sensor.mi_scale_age') | float %}
+          {% set z = states('sensor.bathroom_scale_bathroom_scale_impedance') | float %}
+          {% set g = states('input_select.mi_scale_gender') %}
+          {% if g == 'male' %}
+            {% set ma = (h * -0.7471) + (w * 0.9161) + (a * 0.4184) + (z * 0.0517) + 54.2267 %}
+          {% else %}
+            {% set ma = (h * -1.1165) + (w * 1.5784) + (a * 0.4615) + (z * 0.0415) + 83.2548 %}
+          {% endif %}
+          {{ [[ma, 15] | max, 80] | min | round(0) }}
+
+      # ---------------------------------------------------------------------
+      # Ideal weight (simple Lorentz formula — not from Xiaomi)
+      # male:   IW = H - 100 - (H-150)/4
+      # female: IW = H - 100 - (H-150)/2.5
+      # ---------------------------------------------------------------------
+      - name: "Mi scale Ideal weight"
+        unique_id: mi_scale_ideal_weight
+        unit_of_measurement: kg
+        state_class: measurement
+        icon: mdi:scale-balance
+        availability: "{{ (states('input_number.mi_scale_height_cm') | float(0)) > 0 }}"
+        state: >-
+          {% set h = states('input_number.mi_scale_height_cm') | float %}
+          {% set g = states('input_select.mi_scale_gender') %}
+          {% set div = 4 if g == 'male' else 2.5 %}
+          {% set iw = h - 100 - (h - 150) / div %}
+          {{ iw | round(1) }}
+
+      # ---------------------------------------------------------------------
+      # Fat mass (kg) and muscle mass share (%) — convenience
+      # ---------------------------------------------------------------------
+      - name: "Mi scale Fat mass"
+        unique_id: mi_scale_fat_mass
+        unit_of_measurement: kg
+        state_class: measurement
+        icon: mdi:human-handsdown
+        availability: "{{ has_value('sensor.mi_scale_body_fat') }}"
+        state: >-
+          {% set w = states('sensor.bathroom_scale_bathroom_scale_weight') | float %}
+          {% set fat = states('sensor.mi_scale_body_fat') | float %}
+          {{ (w * fat / 100.0) | round(2) }}

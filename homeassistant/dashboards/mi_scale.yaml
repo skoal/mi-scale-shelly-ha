@@ -1,0 +1,351 @@
+# Home Assistant Lovelace dashboard — Mi Body Composition Scale 2
+#
+# Copy this into a new dashboard in the HA UI:
+#   Settings -> Dashboards -> Add dashboard -> (blank) -> "Edit" ->
+#   kebab menu -> "Raw configuration editor" -> paste.
+# Or drop it under <config>/dashboards/ and reference it in configuration.yaml.
+#
+# Cards used:
+#   - core: entities, history-graph, gauge, markdown
+#   - custom:apexcharts-card  (install via HACS -> Frontend -> ApexCharts Card)
+
+title: Mi Scale
+views:
+  - title: Body composition
+    path: body
+    icon: mdi:scale-bathroom
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: "Profile"
+            heading_style: title
+          - type: entities
+            title: null
+            show_header_toggle: false
+            state_color: false
+            entities:
+              - entity: input_number.mi_scale_height_cm
+              - entity: input_datetime.mi_scale_birthdate
+              - entity: input_select.mi_scale_gender
+              - type: section
+                label: "Derived"
+              - entity: sensor.mi_scale_age
+                name: "Age"
+              - entity: sensor.mi_scale_ideal_weight
+                name: "Ideal weight (Lorentz)"
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: "Latest reading"
+            heading_style: title
+          - type: glance
+            show_name: true
+            show_state: true
+            show_icon: true
+            state_color: false
+            entities:
+              - entity: sensor.bathroom_scale_bathroom_scale_weight
+                name: Weight
+                icon: mdi:weight-kilogram
+              - entity: sensor.mi_scale_bmi
+                name: BMI
+              - entity: sensor.bathroom_scale_bathroom_scale_impedance
+                name: Imp.
+                icon: mdi:omega
+              - entity: sensor.bathroom_scale_bathroom_scale_last_reading
+                name: Time
+                icon: mdi:clock-outline
+              - entity: sensor.bathroom_scale_bathroom_scale_rssi
+                name: RSSI
+                icon: mdi:signal
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: "Body composition"
+            heading_style: title
+          - type: gauge
+            entity: sensor.mi_scale_body_fat
+            name: Body fat
+            unit: "%"
+            min: 5
+            max: 45
+            severity:
+              green: 12
+              yellow: 22
+              red: 30
+          - type: gauge
+            entity: sensor.mi_scale_muscle_mass
+            name: Muscle mass
+            unit: kg
+            min: 30
+            max: 90
+            severity:
+              red: 30
+              yellow: 45
+              green: 55
+          - type: gauge
+            entity: sensor.mi_scale_water
+            name: Water
+            unit: "%"
+            min: 35
+            max: 70
+            severity:
+              red: 35
+              yellow: 45
+              green: 55
+          - type: gauge
+            entity: sensor.mi_scale_visceral_fat
+            name: Visceral fat
+            min: 1
+            max: 30
+            severity:
+              green: 1
+              yellow: 10
+              red: 15
+          - type: gauge
+            entity: sensor.mi_scale_bmr
+            name: BMR
+            unit: kcal
+            min: 1200
+            max: 3500
+          - type: gauge
+            entity: sensor.mi_scale_metabolic_age
+            name: Metabolic age
+            unit: "y"
+            min: 15
+            max: 80
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: "Breakdown"
+            heading_style: title
+          - type: entities
+            title: null
+            show_header_toggle: false
+            state_color: false
+            entities:
+              - entity: sensor.mi_scale_lbm
+                name: Lean body mass
+              - entity: sensor.mi_scale_fat_mass
+                name: Fat mass
+              - entity: sensor.mi_scale_muscle_mass
+                name: Muscle mass
+              - entity: sensor.mi_scale_bone_mass
+                name: Bone mass
+              - entity: sensor.mi_scale_water
+                name: Water
+              - entity: sensor.mi_scale_protein
+                name: Protein
+              - entity: sensor.mi_scale_visceral_fat
+                name: Visceral fat
+              - entity: sensor.mi_scale_bmr
+                name: BMR
+              - entity: sensor.mi_scale_bmi
+                name: BMI
+              - entity: sensor.mi_scale_metabolic_age
+                name: Metabolic age
+
+  - title: Trends
+    path: trends
+    icon: mdi:chart-line
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: "Weight & BMI"
+            heading_style: title
+          - type: custom:apexcharts-card
+            header:
+              show: true
+              title: Weight (last 90 days)
+              show_states: true
+              colorize_states: true
+            graph_span: 90d
+            span:
+              end: day
+            yaxis:
+              - id: kg
+                decimals: 1
+                apex_config:
+                  forceNiceScale: true
+              - id: bmi
+                opposite: true
+                decimals: 1
+                apex_config:
+                  forceNiceScale: true
+            series:
+              - entity: sensor.bathroom_scale_bathroom_scale_weight
+                name: Weight
+                yaxis_id: kg
+                stroke_width: 3
+                type: line
+                group_by:
+                  func: avg
+                  duration: 1d
+              - entity: sensor.mi_scale_ideal_weight
+                name: Ideal
+                yaxis_id: kg
+                stroke_width: 1
+                stroke_dash: 4
+                type: line
+                group_by:
+                  func: last
+                  duration: 1d
+              - entity: sensor.mi_scale_bmi
+                name: BMI
+                yaxis_id: bmi
+                stroke_width: 2
+                type: line
+                group_by:
+                  func: avg
+                  duration: 1d
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: "Body composition over time"
+            heading_style: title
+          - type: custom:apexcharts-card
+            header:
+              show: true
+              title: Composition (stacked kg)
+              show_states: true
+              colorize_states: true
+            graph_span: 90d
+            span:
+              end: day
+            apex_config:
+              chart:
+                stacked: true
+              legend:
+                show: true
+            series:
+              - entity: sensor.mi_scale_fat_mass
+                name: Fat
+                type: column
+                group_by:
+                  func: avg
+                  duration: 1d
+              - entity: sensor.mi_scale_muscle_mass
+                name: Muscle
+                type: column
+                group_by:
+                  func: avg
+                  duration: 1d
+              - entity: sensor.mi_scale_bone_mass
+                name: Bone
+                type: column
+                group_by:
+                  func: avg
+                  duration: 1d
+          - type: custom:apexcharts-card
+            header:
+              show: true
+              title: Fat % / Water % / Muscle %
+              show_states: true
+              colorize_states: true
+            graph_span: 90d
+            span:
+              end: day
+            yaxis:
+              - id: pct
+                decimals: 1
+                min: 0
+                max: 100
+            series:
+              - entity: sensor.mi_scale_body_fat
+                name: Body fat %
+                yaxis_id: pct
+                stroke_width: 3
+                type: line
+                group_by:
+                  func: avg
+                  duration: 1d
+              - entity: sensor.mi_scale_water
+                name: Water %
+                yaxis_id: pct
+                stroke_width: 2
+                type: line
+                group_by:
+                  func: avg
+                  duration: 1d
+              - entity: sensor.mi_scale_protein
+                name: Protein %
+                yaxis_id: pct
+                stroke_width: 2
+                type: line
+                group_by:
+                  func: avg
+                  duration: 1d
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: "Metabolic"
+            heading_style: title
+          - type: custom:apexcharts-card
+            header:
+              show: true
+              title: BMR (kcal/day)
+              show_states: true
+              colorize_states: true
+            graph_span: 90d
+            span:
+              end: day
+            series:
+              - entity: sensor.mi_scale_bmr
+                name: BMR
+                stroke_width: 3
+                type: line
+                group_by:
+                  func: avg
+                  duration: 1d
+          - type: custom:apexcharts-card
+            header:
+              show: true
+              title: Visceral fat / Metabolic age
+              show_states: true
+              colorize_states: true
+            graph_span: 90d
+            span:
+              end: day
+            yaxis:
+              - id: vf
+                decimals: 1
+              - id: ma
+                opposite: true
+                decimals: 0
+            series:
+              - entity: sensor.mi_scale_visceral_fat
+                name: Visceral fat
+                yaxis_id: vf
+                stroke_width: 2
+                type: line
+                group_by:
+                  func: avg
+                  duration: 1d
+              - entity: sensor.mi_scale_metabolic_age
+                name: Metabolic age
+                yaxis_id: ma
+                stroke_width: 2
+                type: line
+                group_by:
+                  func: avg
+                  duration: 1d
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: "Raw signal"
+            heading_style: title
+          - type: history-graph
+            hours_to_show: 168
+            entities:
+              - entity: sensor.bathroom_scale_bathroom_scale_rssi
+                name: Shelly RSSI from scale
+              - entity: sensor.bathroom_scale_bathroom_scale_impedance
+                name: Impedance

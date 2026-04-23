@@ -1,5 +1,4 @@
 .DS_Store
 *.log
-.obsidian/workspace*
-.obsidian/app.json
-.obsidian/appearance.json
+**/.obsidian/workspace*
+**/.obsidian/workspace.json
