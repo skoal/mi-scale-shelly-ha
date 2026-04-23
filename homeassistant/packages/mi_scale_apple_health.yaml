@@ -1,0 +1,64 @@
+# Home Assistant package: Mi Body Composition Scale -> Apple Health bridge.
+#
+# Fires an actionable iOS push notification on every new weighing. Tapping
+# the "Log to Apple Health" button on the notification opens an iOS Shortcut
+# (shortcuts://run-shortcut?name=MiScaleToHealth) that reads the latest HA
+# sensor values and writes them to HealthKit.
+#
+# Build the Shortcut once on your iPhone per homeassistant/apple_health.md.
+#
+# Change NOTIFY_SERVICE below if your iPhone's mobile_app entity differs.
+
+# ───────────── configuration ─────────────
+# This pattern uses a dedicated automation object per service call so the
+# NOTIFY_SERVICE isn't hardcoded in Jinja. Edit the `service:` line to switch
+# devices (e.g. notify.mobile_app_<your_phone>).
+
+input_boolean:
+  mi_scale_apple_health_enabled:
+    name: "Mi scale - Apple Health sync enabled"
+    icon: mdi:apple
+
+automation:
+  - id: mi_scale_apple_health_prompt
+    alias: "Mi scale: prompt iPhone to log reading to Apple Health"
+    description: >
+      Fires when the Shelly publishes a new weighing. Sends an actionable
+      notification to the owner's iPhone; tapping "Log to Apple Health"
+      launches the MiScaleToHealth iOS Shortcut.
+    mode: queued
+    max: 5
+    trigger:
+      - platform: state
+        entity_id: sensor.bathroom_scale_bathroom_scale_last_reading
+    condition:
+      - condition: state
+        entity_id: input_boolean.mi_scale_apple_health_enabled
+        state: "on"
+      # Ignore the initial state restore that happens on HA startup.
+      - condition: template
+        value_template: >
+          {{ trigger.from_state.state not in ['unknown','unavailable',None] }}
+      # Require at least a reasonable weight value, so stale/empty readings
+      # never spam the phone.
+      - condition: numeric_state
+        entity_id: sensor.bathroom_scale_bathroom_scale_weight
+        above: 30
+    action:
+      - service: notify.mobile_app_sk0al_s_iphone
+        data:
+          title: "New weighing"
+          message: >-
+            {{ states('sensor.bathroom_scale_bathroom_scale_weight') }} kg,
+            {{ states('sensor.mi_scale_body_fat') }}% fat,
+            BMI {{ states('sensor.mi_scale_bmi') }}
+          data:
+            push:
+              interruption-level: time-sensitive
+            # Tapping the notification body opens the Shortcut directly.
+            url: "shortcuts://run-shortcut?name=MiScaleToHealth"
+            # Visible action button (optional extra).
+            actions:
+              - action: URI
+                title: "Log to Apple Health"
+                uri: "shortcuts://run-shortcut?name=MiScaleToHealth"

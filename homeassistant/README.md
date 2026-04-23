@@ -1,8 +1,9 @@
 # Home Assistant configuration for the Mi scale project
 
-Two artefacts live here:
+Artefacts:
 
 - `packages/mi_scale.yaml` — body-composition template sensors (BMI, body fat %, muscle mass, water %, bone mass, BMR, visceral fat, metabolic age, protein %, ideal weight) computed from the Shelly-published weight/impedance plus a profile (height + birthdate + sex) exposed as editable HA helpers. Formulas are the reverse-engineered Xiaomi/Zepp Life algorithm (same as the [`bodymiscale`](https://github.com/dckiller51/bodymiscale) HACS integration; `docs/raw/bms-*.py` snapshots the canonical source).
+- `packages/mi_scale_apple_health.yaml` — optional bridge to Apple Health. Sends an actionable iPhone notification on every new weighing; tapping it launches an iOS Shortcut that writes Weight, Body Fat %, Lean Body Mass and BMI to HealthKit. See [`apple_health.md`](apple_health.md) for the Shortcut build.
 - `dashboards/mi_scale.yaml` — a two-view Lovelace dashboard: *Body composition* (current values + gauges) and *Trends* (90-day charts via ApexCharts, plus RSSI/impedance raw history).
 
 ## Install
