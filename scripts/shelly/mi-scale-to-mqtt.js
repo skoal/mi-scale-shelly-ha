@@ -17,6 +17,12 @@ let CONFIG = {
   device_id:         "mi_scale_bathroom",
   device_name:       "Bathroom scale",
   rssi_thr:          -95,
+  // User-identification gate: drop readings outside this weight range so a
+  // partner/guest stepping on the scale does not pollute the owner's history
+  // or recompute body-composition metrics against the wrong profile. Widen
+  // or tighten as your own weight drifts.
+  weight_min_kg:     100,
+  weight_max_kg:     160,
 };
 
 function b(s, i)   { return s.charCodeAt(i) & 0xFF; }
@@ -72,6 +78,11 @@ function onScan(ev, data) {
   let d = decode(sd);
   if (!d) return;
   if (!d.w_stab) return;
+  // User-identification gate
+  if (d.weight_kg < CONFIG.weight_min_kg || d.weight_kg > CONFIG.weight_max_kg) {
+    print("skip (out of range):", d.weight_kg);
+    return;
+  }
   let k = keyOf(d);
   if (k === last_emitted_key) return;
   last_emitted_key = k;
