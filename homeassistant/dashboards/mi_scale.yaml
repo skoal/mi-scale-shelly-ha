@@ -10,6 +10,13 @@
 #   - custom:apexcharts-card  (install via HACS -> Frontend -> ApexCharts Card)
 
 title: Mi Scale
+
+# YAML-mode dashboards don't inherit global Lovelace resources; declare
+# custom cards here. The URL matches HACS's modern path layout.
+resources:
+  - url: /hacsfiles/apexcharts-card/apexcharts-card.js
+    type: module
+
 views:
   - title: Body composition
     path: body
