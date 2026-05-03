@@ -2,7 +2,7 @@
 
 Artefacts:
 
-- `packages/mi_scale.yaml` — body-composition template sensors (BMI, body fat %, muscle mass, water %, bone mass, BMR, visceral fat, metabolic age, protein %, ideal weight) computed from the Shelly-published weight/impedance plus a profile (height + birthdate + sex) exposed as editable HA helpers. Formulas are the reverse-engineered Xiaomi/Zepp Life algorithm (same as the [`bodymiscale`](https://github.com/dckiller51/bodymiscale) HACS integration; `docs/raw/bms-*.py` snapshots the canonical source).
+- `packages/mi_scale.yaml` — body-composition template sensors (BMI, body fat %, muscle mass, water %, bone mass, BMR, visceral fat, metabolic age, protein %, ideal weight) computed from the Shelly-published weight/impedance plus a profile (height + birthdate + sex) exposed as editable HA helpers. Formulas are the reverse-engineered Xiaomi/Zepp Life algorithm (same as the [`bodymiscale`](https://github.com/dckiller51/bodymiscale) HACS integration).
 - `packages/mi_scale_apple_health.yaml` — optional bridge to Apple Health. Sends an actionable iPhone notification on every new weighing; tapping it launches an iOS Shortcut that writes Weight, Body Fat %, Lean Body Mass and BMI to HealthKit. See [`apple_health.md`](apple_health.md) for the Shortcut build.
 - `dashboards/mi_scale.yaml` — a two-view Lovelace dashboard: *Body composition* (current values + gauges) and *Trends* (90-day charts via ApexCharts, plus RSSI/impedance raw history).
 
@@ -28,13 +28,7 @@ cp packages/mi_scale.yaml $HA_CONFIG/packages/
 
 Restart HA (or *Developer Tools → YAML → Reload All YAML Configuration* is not enough here — you need a full restart the first time to pick up the `input_*` helpers).
 
-On the next HA start the bootstrap automation will populate the profile helpers with:
-
-- height: `192 cm`
-- birthdate: `1981-08-18`
-- gender: `male`
-
-You can change any of them later from *Settings → Devices & Services → Helpers*. All derived sensors will recompute automatically.
+On the next HA start the bootstrap automation will populate the profile helpers with placeholder defaults (height `175 cm`, birthdate `1990-01-01`, gender `male`). **Change them to your own values** from *Settings → Devices & Services → Helpers* — all derived sensors recompute automatically. The body-composition formulas are wrong without an accurate profile.
 
 ### 3. Install the ApexCharts frontend card
 
@@ -72,7 +66,7 @@ Mi scale --BLE 0x181B--> Shelly 1PM Gen4
    |
    |  mJS script (scripts/shelly/mi-scale-to-mqtt.js)
    v
-MQTT broker (172.28.86.22:1883)
+MQTT broker (your-broker:1883)
    |
    |  HA MQTT Discovery + subscription
    v

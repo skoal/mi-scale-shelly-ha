@@ -3,14 +3,16 @@
 // advertisements, decodes weight + impedance, publishes JSON to MQTT.
 // Also publishes HA MQTT-Discovery configuration topics once.
 //
-// Flag bits derived empirically from MAC cf:14:56:71:6a:93, 2026-04-23:
+// Flag bits derived empirically from a real Mi scale advertisement:
 //   bit 9  (0x0200) - impedance measurement complete (imp value valid)
 //   bit 10 (0x0400) - weight stabilized (weight value valid)
 //   bit 13 (0x2000) - impedance pass started (scale engaged bioimpedance)
 //   bit 15 (0x8000) - final/cache frame (broadcast of last reading)
 
 let CONFIG = {
-  mac:               "cf:14:56:71:6a:93",
+  // REPLACE with your scale's BLE MAC. Use mi-scale-discover.js once,
+  // step on the scale, and read the addr field from the published payload.
+  mac:               "aa:bb:cc:dd:ee:ff",
   topic_state:       "mi-scale/bathroom/state",
   topic_availability:"mi-scale/bathroom/available",
   discovery_prefix:  "homeassistant",
@@ -19,10 +21,11 @@ let CONFIG = {
   rssi_thr:          -95,
   // User-identification gate: drop readings outside this weight range so a
   // partner/guest stepping on the scale does not pollute the owner's history
-  // or recompute body-composition metrics against the wrong profile. Widen
-  // or tighten as your own weight drifts.
-  weight_min_kg:     100,
-  weight_max_kg:     160,
+  // or recompute body-composition metrics against the wrong profile. Set to
+  // a window around your own usual weight; widen or remove if you don't
+  // need single-user gating.
+  weight_min_kg:     50,
+  weight_max_kg:     120,
 };
 
 function b(s, i)   { return s.charCodeAt(i) & 0xFF; }

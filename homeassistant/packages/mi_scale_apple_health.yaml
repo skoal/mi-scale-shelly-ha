@@ -57,7 +57,10 @@ automation:
         entity_id: sensor.bathroom_scale_bathroom_scale_weight
         above: 30
     action:
-      - service: notify.mobile_app_sk0al_s_iphone
+      # Replace `my_iphone` below with the slug your iPhone is registered
+      # under. To find it: Developer Tools -> Actions -> type
+      # `notify.mobile_app_` and pick yours from the suggestions.
+      - service: notify.mobile_app_my_iphone
         data:
           title: "New weighing"
           message: >-

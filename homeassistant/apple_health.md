@@ -116,7 +116,7 @@ The notification, the URL, and the action button are all defined in `packages/mi
    ```
    cp homeassistant/packages/mi_scale_apple_health.yaml $HA_CONFIG/packages/
    ```
-3. **Edit the notify target.** Open the file and change line 48 if your iPhone's mobile_app entity differs from `notify.mobile_app_sk0al_s_iphone`. To find your device's service name in HA: *Developer Tools → Actions → type `notify.mobile_app_` and look at the suggestions*. Pick the one that matches your iPhone.
+3. **Edit the notify target.** Open the file and replace `notify.mobile_app_my_iphone` with your iPhone's actual mobile_app entity. To find your device's service name in HA: *Developer Tools → Actions → type `notify.mobile_app_` and look at the suggestions*. Pick the one that matches your iPhone.
 4. Restart HA (full restart the first time, so the `input_boolean` helper appears).
 5. Verify *Settings → Automations & Scenes* shows **"Mi scale: prompt iPhone to log reading to Apple Health"** with state *On*.
 

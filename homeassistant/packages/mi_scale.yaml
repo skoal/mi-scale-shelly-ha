@@ -64,16 +64,19 @@ automation:
         entity_id: input_boolean.mi_scale_bootstrap_done
         state: "off"
     action:
+      # Placeholder profile defaults — change them via the UI helpers
+      # (Settings -> Devices & Services -> Helpers) once HA boots, otherwise
+      # body-composition derivations will be wrong.
       - service: input_number.set_value
         target:
           entity_id: input_number.mi_scale_height_cm
         data:
-          value: 192
+          value: 175
       - service: input_datetime.set_datetime
         target:
           entity_id: input_datetime.mi_scale_birthdate
         data:
-          date: "1981-08-18"
+          date: "1990-01-01"
       - service: input_select.select_option
         target:
           entity_id: input_select.mi_scale_gender

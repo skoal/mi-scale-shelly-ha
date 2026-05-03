@@ -1,12 +1,12 @@
 # mi-scale
 
-Xiaomi Mi Body Composition Scale 2 → Home Assistant, via a Shelly 1PM Gen4 acting as a BLE → MQTT gateway with on-device decoding. No cloud, no phone app, no ESP32 add-on.
-
-**Status:** live since 2026-04-23.
+Xiaomi Mi Body Composition Scale 2 → Home Assistant, via a Shelly 1PM Gen4 acting as a BLE → MQTT gateway with on-device decoding. No cloud, no phone app, no ESP32 add-on. Optional bridge to Apple Health.
 
 ## What it does
 
 The Shelly 1PM Gen4 scans for the scale's BLE advertisements (service UUID `0x181B`, Body Composition Measurement), decodes weight + impedance from the 13-byte payload, and publishes JSON to an MQTT broker with Home Assistant Discovery configs. HA auto-registers the raw sensors, and a YAML package on the HA side derives the full body-composition suite (body fat %, muscle mass, water %, bone mass, BMI, BMR, visceral fat, metabolic age, protein %, ideal weight) using the reverse-engineered Xiaomi / Zepp Life formulas.
+
+An optional second package (`mi_scale_apple_health.yaml`) sends an actionable iOS notification per weighing; tapping it launches a one-tap iOS Shortcut that writes Weight, Body Fat %, Lean Body Mass, and BMI to Apple Health. Build guide: [`homeassistant/apple_health.md`](homeassistant/apple_health.md).
 
 ## Architecture
 
@@ -29,13 +29,13 @@ The Shelly 1PM Gen4 scans for the scale's BLE advertisements (service UUID `0x18
                            │  homeassistant/sensor/mi_scale_bathroom_*/config
                            v
   ┌─────────────────────────────────────────────────────────┐
-  │ Mosquitto MQTT broker  (172.28.86.22:1883, user hass)   │
+  │ Mosquitto MQTT broker                                   │
   └─────────────────────────────────────────────────────────┘
                            │
                            │  MQTT Discovery auto-discovery
                            v
   ┌─────────────────────────────────────────────────────────┐
-  │ Home Assistant 2026.4.3                                 │
+  │ Home Assistant                                          │
   │                                                         │
   │   ┌── MQTT-discovered raw sensors ──────────────────┐   │
   │   │  sensor.bathroom_scale_bathroom_scale_weight    │   │
@@ -61,99 +61,89 @@ The Shelly 1PM Gen4 scans for the scale's BLE advertisements (service UUID `0x18
   │   dashboards/mi_scale.yaml:                             │
   │   - "Body composition" view  (core cards + gauges)      │
   │   - "Trends" view            (ApexCharts history)       │
+  │                                                         │
+  │   packages/mi_scale_apple_health.yaml (optional):       │
+  │   actionable iOS push -> tap -> Shortcut writes to      │
+  │   Apple Health on the iPhone                            │
   └─────────────────────────────────────────────────────────┘
 ```
 
 ## Hardware
 
-| Role                 | Device                                         | Network              |
-|----------------------|------------------------------------------------|----------------------|
-| Sensor               | Xiaomi Mi Body Composition Scale 2 (XMTZC02HM) | BLE (random address) |
-| BLE-to-MQTT gateway  | Shelly 1PM Gen4 (S4SW-001P16EU)                | `172.28.86.105`      |
-| MQTT broker          | Mosquitto                                      | `172.28.86.22:1883`  |
-| Home Assistant       | v2026.4.3, Docker                              | `172.28.86.6`        |
+| Role                 | Device                                         |
+|----------------------|------------------------------------------------|
+| Sensor               | Xiaomi Mi Body Composition Scale 2 (XMTZC02HM) |
+| BLE-to-MQTT gateway  | Shelly 1PM Gen4 (S4SW-001P16EU)                |
+| MQTT broker          | Mosquitto (any broker reachable from Shelly)   |
+| Home Assistant       | 2024.1+ (any deployment)                       |
+
+The Shelly 1PM Gen4 must be on **Matter firmware** (`app: S1PMG4`). The factory ZB firmware does not expose `BLE.Scanner` to scripts. Switch via the Shelly RPC: `POST /rpc/Shelly.InstallAlt {"app":"S1PMG4"}`. WiFi is preserved across the swap; everything else (MQTT config, scripts) needs to be re-applied.
 
 ## Repo layout
 
 ```
 .
-├── CLAUDE.md                        # Agent working guidelines
-├── README.md                        # (this file)
-├── docs/
-│   ├── CLAUDE.md                    # Wiki ingest workflow
-│   ├── raw/                         # Immutable source captures
-│   │   ├── ble-pasv-mqtt-gw.shelly.js   # ALLTERCO reference Shelly BLE-to-MQTT script
-│   │   └── bodymiscale/             # Canonical Xiaomi body-composition formulas
-│   └── wiki/                        # Interlinked notes (Obsidian-style)
-│       ├── index.md
-│       ├── log.md
-│       ├── shelly-1pm-gen4.md               # Hardware + Matter-firmware caveat
-│       ├── mi-body-composition-scale-2.md   # BLE payload byte layout
-│       ├── shelly-ble-scripting.md          # mJS runtime API
-│       ├── shelly-ble-bthome-vs-scripting.md
-│       ├── home-assistant-xiaomi-ble.md     # Native HA integration (not used)
-│       ├── integration-options.md           # Three paths (we picked B)
-│       └── shelly-mi-scale-script.md        # As-built for Option B
+├── README.md                               # (this file)
 ├── scripts/shelly/
-│   ├── mi-scale-discover.js         # Temporary BLE dump for bootstrapping
-│   └── mi-scale-to-mqtt.js          # Production script (slot 1 on the Shelly)
+│   ├── mi-scale-discover.js                # Temporary BLE dump for finding the scale's MAC
+│   └── mi-scale-to-mqtt.js                 # Production script (loaded into slot 1 on the Shelly)
 └── homeassistant/
-    ├── README.md                    # HA-side deploy instructions
-    ├── packages/mi_scale.yaml       # Template sensors + profile helpers
-    └── dashboards/mi_scale.yaml     # Lovelace dashboard (two views)
+    ├── README.md                           # HA-side install instructions
+    ├── apple_health.md                     # iOS Shortcut build guide for the Apple Health bridge
+    ├── packages/
+    │   ├── mi_scale.yaml                   # Template sensors + profile helpers
+    │   └── mi_scale_apple_health.yaml      # Optional: actionable iOS push for Apple Health
+    └── dashboards/mi_scale.yaml            # Lovelace dashboard (two views)
 ```
 
-## Quickstart — HA side
+## Quickstart
 
-Assuming the Shelly is already deployed (see `docs/wiki/shelly-mi-scale-script.md`):
+### 1. Find the scale's MAC
+
+Edit `scripts/shelly/mi-scale-discover.js` if you want, then upload it to your Shelly (any script slot will do). Step on the scale once. The Shelly publishes one MQTT message per seen 0x181B advertisement to topic `mi-scale/discover`. Subscribe with any MQTT client and read the `addr` field — that's your scale's BLE MAC.
+
+```bash
+mosquitto_sub -h <broker> -u <user> -P <password> -t 'mi-scale/discover' -v
+```
+
+### 2. Configure and deploy the production script
+
+In `scripts/shelly/mi-scale-to-mqtt.js`, set `CONFIG.mac` to the MAC you found. Optionally adjust `weight_min_kg` / `weight_max_kg` (a single-user gate that drops other people's weighings — set to a window around your usual weight, or widen for a household). Upload to script slot 1 on the Shelly.
+
+The Shelly script is pure ASCII (Shelly's `Script.PutCode` rejects non-ASCII bytes with HTTP 500); the Ω in the impedance unit is built at runtime from two-byte UTF-8. Upload in ≤1 KB chunks.
+
+### 3. HA-side install
 
 ```bash
 # On the HA host (wherever /config is bind-mounted)
-cp homeassistant/packages/mi_scale.yaml   <config>/packages/
-cp homeassistant/dashboards/mi_scale.yaml <config>/dashboards/
+cp homeassistant/packages/mi_scale.yaml             <config>/packages/
+cp homeassistant/packages/mi_scale_apple_health.yaml <config>/packages/  # optional
+cp homeassistant/dashboards/mi_scale.yaml           <config>/dashboards/
 # Ensure configuration.yaml has:
 #   homeassistant:
 #     packages: !include_dir_named packages
 ```
 
-Restart HA. The bootstrap automation seeds profile defaults (192 cm / 1981-08-18 / male); adjust from *Settings → Devices & Services → Helpers*. For the *Trends* dashboard view, install **Apexcharts Card** from HACS → Frontend. Full instructions: [`homeassistant/README.md`](homeassistant/README.md).
+Restart HA. The bootstrap automation seeds placeholder profile defaults; **change them to your own** via *Settings → Devices & Services → Helpers* — body-composition formulas will be wrong otherwise.
 
-## Redeploying the Shelly script
+For the *Trends* dashboard view, install **Apexcharts Card** from HACS → Frontend. Full instructions: [`homeassistant/README.md`](homeassistant/README.md).
 
-```bash
-# scripts/shelly/mi-scale-to-mqtt.js has to stay pure ASCII — Shelly's
-# Script.PutCode rejects any byte > 0x7F with HTTP 500. The Ω in the
-# impedance unit is therefore built at runtime from two-byte UTF-8.
-# Upload in ≤1 KB chunks; see docs/wiki/shelly-mi-scale-script.md.
-```
+### 4. (Optional) Apple Health bridge
 
-Credentials are in macOS Keychain:
+Edit `mi_scale_apple_health.yaml` and replace `notify.mobile_app_my_iphone` with your iPhone's actual mobile_app entity, then build the iOS Shortcut following [`homeassistant/apple_health.md`](homeassistant/apple_health.md). HealthKit writes are iOS-only; the Shortcut must be built and run on the iPhone.
 
-```bash
-security find-generic-password -s homeassistant.home.skoal.name -a api-token -w   # HA long-lived token
-security find-generic-password -s mqtt.home.skoal.name         -a hass      -w   # MQTT password
-```
+## Pitfalls worth knowing
 
-## Documentation index
-
-Deep dives live in `docs/wiki/`:
-
-- [`shelly-1pm-gen4`](docs/wiki/shelly-1pm-gen4.md) — what the Gen4 can and can't do, including the **Matter firmware requirement** for BLE scripting on the ZB variant.
-- [`mi-body-composition-scale-2`](docs/wiki/mi-body-composition-scale-2.md) — BLE advertisement byte layout with empirically-verified flag-bit meanings.
-- [`shelly-ble-scripting`](docs/wiki/shelly-ble-scripting.md) — the mJS `BLE.Scanner` + `MQTT.publish` surface.
-- [`shelly-ble-bthome-vs-scripting`](docs/wiki/shelly-ble-bthome-vs-scripting.md) — why the built-in "Bluetooth Gateway" toggle only forwards Shelly BLU devices.
-- [`home-assistant-xiaomi-ble`](docs/wiki/home-assistant-xiaomi-ble.md) — HA's native Xiaomi BLE integration (alternative we didn't take).
-- [`integration-options`](docs/wiki/integration-options.md) — the three paths considered and why Option B won.
-- [`shelly-mi-scale-script`](docs/wiki/shelly-mi-scale-script.md) — as-built.
-
-New knowledge from the web goes through `docs/raw/` → `docs/wiki/` per the rules in [`docs/CLAUDE.md`](docs/CLAUDE.md).
-
-## Pitfalls worth remembering
-
-1. **Gen4 ZB firmware doesn't expose `BLE.Scanner`** — the device must be in Matter profile (`app: S1PMG4`). Switch remotely via `Shelly.InstallAlt {"app":"S1PMG4"}`; WiFi is preserved but everything else resets.
+1. **Gen4 ZB firmware doesn't expose `BLE.Scanner`** — the device must be in Matter profile (`app: S1PMG4`).
 2. **Shelly `Script.PutCode` is ASCII-only**. HTTP 500 on any non-ASCII byte. Build Unicode strings at runtime from two-byte constructions.
 3. **1 KB chunk limit** on `Script.PutCode`. First chunk `append:false`, continuations `append:true`.
-4. **Mi scale uses a random BLE address.** A factory reset may change it; `CONFIG.mac` in the script would need to be updated.
-5. **Impedance requires bare-foot contact for ~20 s.** The first frames report `impedance: null`; only later stabilized frames have the actual value.
+4. **Mi scale uses a random BLE address.** A factory reset may change it; `CONFIG.mac` in the script would need updating.
+5. **Impedance requires bare-foot contact for ~5–8 s.** The first frames report `impedance: null`; only later stabilized frames have the actual value. The Apple Health bridge automation accounts for this by triggering on impedance update, not weight timestamp.
 
-All of these are in memory notes alongside the project so they come back into context next session.
+## Credits
+
+The Xiaomi/Zepp Life body-composition formulas come from the reverse-engineering work in the [`bodymiscale`](https://github.com/dckiller51/bodymiscale) HACS integration; this project just transcribes them into HA template sensors so you don't need a custom integration.
+
+## License
+
+No license file is bundled. If you want to use this commercially or redistribute, open an issue.
