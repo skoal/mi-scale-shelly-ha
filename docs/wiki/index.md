@@ -20,3 +20,4 @@
 
 - [[integration-options]] — Three paths (ESP32 proxy, Shelly script, local HA BT) — Option B deployed.
 - [[shelly-mi-scale-script]] — As-built Shelly 1PM Gen4 → Mi scale → MQTT → HA.
+- [[ios-shortcuts-apple-health-bridge]] — iPhone Shortcut + HA actionable notification → HealthKit writes (iOS 26.3.1 verified).
