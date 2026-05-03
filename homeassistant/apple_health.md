@@ -38,47 +38,56 @@ Add these actions in order. Entity-state lookups use the **Render Template** act
 
 > **Naming variables in iOS 26.3.1:** Apple's documented "tap the magic-variable chip → Variable Name row → rename" flow is missing or broken in iOS 26.3.1 — the editor doesn't surface a rename row in practice. The reliable path is to add a **Set Variable** action immediately after each Render Template. Set Variable's first parameter is a plain text field where you type the name; its Input field auto-picks the previous action's output. This is also Apple's officially-documented workaround (*"Add a manual variable to an action"*).
 
-For steps 1–10, alternate **Render Template** + **Set Variable** five times. Build the Render Template with the Jinja body in column 2, then add Set Variable below it with the name in column 3. Set Variable's Input field auto-fills with the Render Template's *Provided Input* — leave it.
+For each value, alternate **Render Template** + **Set Variable**. The Render Template body emits the source data as an *integer* (multiplied by 1000 for kg or 100 for unitless ratios) — this sidesteps an iOS 26.3.1 bug where Apple's text-to-Number parser silently truncates decimal strings (`"132.8"` ends up parsed as `132`). The decimals are restored downstream by a `Calculate ÷ N` step that produces a real fractional Number magic variable, which Log Health Sample stores correctly.
 
-| # | Render Template body | Set Variable name |
-|---|---|---|
-| 1 → 2 | `{{ states('sensor.bathroom_scale_bathroom_scale_weight') }}` | `Weight` |
-| 3 → 4 | `{{ states('sensor.mi_scale_body_fat') }}` | `Fat` |
-| 5 → 6 | `{{ states('sensor.mi_scale_lbm') }}` | `LBM` |
-| 7 → 8 | `{{ states('sensor.mi_scale_bmi') }}` | `BMI` |
-| 9 → 10 | `{{ states('sensor.bathroom_scale_bathroom_scale_last_reading') }}` | `ReadingTS` |
+Templates (the `|` characters are pipe — the renderer needs HTML entities here so the markdown table doesn't break, but what shows in your browser and what you paste into HA both contain real pipes):
 
-11. **Get dates from input** (optional) — Input: `ReadingTS`. Converts the ISO timestamp to a Date. Add another **Set Variable** below if you want this named: `MeasuredAt`. (Or just use the Get-dates output's *Provided Input* directly in the next four actions; it'll be unambiguous because it's the most recent.)
+1. **WeightG** (grams):
+   ```jinja
+   {{ (states('sensor.bathroom_scale_bathroom_scale_weight') | float * 1000) | int }}
+   ```
+2. **FatX100** (per-cent × 100):
+   ```jinja
+   {{ (states('sensor.mi_scale_body_fat') | float * 100) | int }}
+   ```
+3. **LBMG** (grams):
+   ```jinja
+   {{ (states('sensor.mi_scale_lbm') | float * 1000) | int }}
+   ```
+4. **BMIX100** (BMI × 100):
+   ```jinja
+   {{ (states('sensor.mi_scale_bmi') | float * 100) | int }}
+   ```
+5. **ReadingTS** (ISO timestamp, no truncation issue so left as text):
+   ```jinja
+   {{ states('sensor.bathroom_scale_bathroom_scale_last_reading') }}
+   ```
 
-12. **Calculate** — `Fat ÷ 100`. HealthKit body-fat is stored as a fraction (0.0–1.0), not a percentage. Add **Set Variable** below: `FatFraction`.
+11. **Get dates from input** (optional) — Input: `ReadingTS`. Converts the ISO timestamp to a Date. Use the output directly in the four Log Health Sample Date fields (it'll be unambiguous because it's the most recent magic variable).
 
-13. **Log Health Sample**
-    - Type: **Weight** *(alphabetical type picker, scroll to W; Apple labels the underlying `BodyMass` HealthKit identifier as **Weight** in the UI)*
-    - Sample Value: `Weight`
-    - Unit: **kg**
-    - Date: `MeasuredAt`
+For each Log Health Sample, add a **Calculate** action immediately above it that re-scales the integer back to the unit HealthKit expects, then point Log Health Sample's Sample Value at the Calculation Result.
 
-14. **Log Health Sample**
-    - Type: **Body Fat Percentage**
-    - Sample Value: `FatFraction`
-    - Date: `MeasuredAt`
+12. **Calculate** `WeightG ÷ 1000` → fed to step 13.
+13. **Log Health Sample** — Type: **Weight** (under W in the alphabetical picker), Sample Value: *Calculation Result* from step 12, Unit: **kg**.
 
-15. **Log Health Sample**
-    - Type: **Lean Body Mass**
-    - Sample Value: `LBM`
-    - Unit: **kg**
-    - Date: `MeasuredAt`
+14. **Calculate** `FatX100 ÷ 100` → fed to step 15. The HealthKit underlying type is a 0.0–1.0 fraction, but Apple's Shortcuts *Log Health Sample* takes the value as raw percentage (e.g. `37.69` for 37.69%) and applies the % conversion internally — divide by `100`, not `10000`.
+15. **Log Health Sample** — Type: **Body Fat Percentage**, Sample Value: *Calculation Result* from step 14.
 
-16. **Log Health Sample**
-    - Type: **Body Mass Index**
-    - Sample Value: `BMI`
-    - Date: `MeasuredAt`
+16. **Calculate** `LBMG ÷ 1000` → fed to step 17.
+17. **Log Health Sample** — Type: **Lean Body Mass**, Sample Value: *Calculation Result* from step 16, Unit: **kg**.
 
-17. (Optional) **Show Notification** or **Haptic Feedback** so you know it ran.
+18. **Calculate** `BMIX100 ÷ 100` → fed to step 19.
+19. **Log Health Sample** — Type: **Body Mass Index**, Sample Value: *Calculation Result* from step 18.
+
+20. (Optional) **Show Notification** so you know it ran. Body example: *"Logged \[step-12 Calc Result] kg, \[step-14 Calc Result × 100]% fat, BMI \[step-18 Calc Result]"*. The Calculation Results are already in display units, so just reference those magic variables in the body — no further math needed.
+
+### Why the integer-and-Calculate dance
+
+Empirically on iOS 26.3.1: Apple's Log Health Sample receives Sample Value as a Number, but the *parser* that converts a Text magic variable to Number drops decimals from strings like `"132.8"` → `132`. A trailing `+ 0` Calculate doesn't help (the truncation already happened). What does work: emit an integer string from the template (`"132800"`), parse it cleanly to Number, then perform a fractional division (`÷ 1000`) which produces a real fractional Number that survives storage. Net cost: one extra Calculate action per value.
 
 ### MVP first — get one value working before adding the others
 
-If anything's unclear, build only steps 1–2 + 13 (Render Template for weight, Set Variable to `Weight`, Log Health Sample as Weight in kg). Run it. Once Health shows the new entry, mechanically repeat for the other four.
+Build only steps 1–2, 12, 13 first (Render Template for weight in grams, Set Variable `WeightG`, Calculate `WeightG ÷ 1000`, Log Health Sample as Weight in kg using the Calculation Result). Run it. Once Health → Show All Data shows the new entry with the decimal preserved (e.g. `132.8 kg`), mechanically repeat for the other three values.
 
 ## 3. Permissions
 

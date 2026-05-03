@@ -41,6 +41,28 @@ The reliable workaround is the **Set Variable** action, which Apple itself docum
 
 This pattern (Render Template → Set Variable) is now the canonical path in `homeassistant/apple_health.md`. Cost: one extra action per value (10 actions instead of 5 for the five readings).
 
+## Body Fat Percentage takes raw percentage, not fraction
+
+Empirical (verified 2026-05-03): Apple's Shortcuts *Log Health Sample* with Type=*Body Fat Percentage* expects the Sample Value as the raw percentage (`37.69` for 37.69%), not the underlying HealthKit fraction (`0.3769`). Logging `0.3769` produces a Health entry that displays as `0.4%` (rounded from `0.3769%`). The HealthKit storage layer documents body-fat as a 0.0–1.0 ratio, but the Shortcuts UI applies the `%` interpretation internally.
+
+Net effect on the integer-and-Calculate pattern:
+- For Weight / LBM: emit `* 1000 | int` from Render Template, divide back by `1000` in Calculate, log with Unit=kg. Correct.
+- For Body Fat: emit `* 100 | int` from Render Template (preserving 2 decimals), divide back by **`100`** in Calculate (NOT 10000). The result is the raw percentage.
+- For BMI: emit `* 100 | int`, divide by `100`. The result is the raw BMI scalar.
+
+## Decimal precision — iOS 26.3.1 truncates Text→Number with decimals
+
+Empirical (verified 2026-05-02): when Log Health Sample's *Sample Value* is a Text magic variable like `"132.8"` (the natural output of Render Template), Apple's text-to-Number parser silently truncates the decimal — Health stores `132 kg`. Inserting a Calculate `+ 0` between Render Template and Log Health Sample doesn't help, because the truncation has already happened by the time Calculate sees the value (it gets `132`, adds 0, returns `132`). Setting Unit=g doesn't help either: HealthKit accepts the unit label literally, so emitting `"132800"` with Unit=g still stores as `132800 g`, but more importantly the truncation issue *also* applies to the body-fat fraction (`0.3769` → `0`).
+
+The working pattern, applied uniformly across all four logged metrics:
+
+1. **Render Template emits an integer string** by multiplying with `* 1000` (kg → g) or `* 100` (per-cent or BMI), then `| int`. No decimals in the string → no parser truncation.
+2. **Set Variable** stores it under a name like `WeightG`, `FatX100`, `LBMG`, `BMIX100`.
+3. **Calculate** divides by the same factor immediately before the Log Health Sample. The division produces a real fractional Number magic variable that Log Health Sample stores correctly.
+4. **Log Health Sample** uses *Calculation Result* as Sample Value, with the natural unit (kg for Weight/LBM, no unit for the unitless types).
+
+Net cost: one extra Calculate action per value (4 extra actions). Decimals are preserved end-to-end.
+
 ## "Body Mass" vs "Weight" — Apple's UI naming
 
 The HealthKit identifier for weight is `HKQuantityTypeIdentifierBodyMass`. Apple's Shortcuts app surfaces it in the Log Health Sample type picker as **"Weight"**, not "Body Mass". Alphabetical position is under **W**, not B. The B-section only contains *Body Fat Percentage*, *Body Mass Index*, *Body Temperature* — no plain "Body Mass".
