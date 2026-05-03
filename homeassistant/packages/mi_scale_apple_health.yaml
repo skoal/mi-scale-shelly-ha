@@ -26,11 +26,18 @@ automation:
       Fires when the Shelly publishes a new weighing. Sends an actionable
       notification to the owner's iPhone; tapping "Log to Apple Health"
       launches the MiScaleToHealth iOS Shortcut.
-    mode: queued
-    max: 5
+    # Trigger on the impedance entity, not the timestamp. A weighing has two
+    # phases: weight settles in ~1-2 s (5-6 frames per weighing), then the
+    # bioimpedance pass completes ~5-8 s later and the script publishes a
+    # frame with a real impedance value. The earlier frames carry
+    # impedance_ohm=null (rendered as empty/unknown on the entity), so a
+    # numeric_state>0 filter drops them. Net: exactly one trigger per
+    # weighing, fired at the moment all derived sensors (body fat, LBM,
+    # BMI, ...) have their final values.
+    mode: single
     trigger:
       - platform: state
-        entity_id: sensor.bathroom_scale_bathroom_scale_last_reading
+        entity_id: sensor.bathroom_scale_bathroom_scale_impedance
     condition:
       - condition: state
         entity_id: input_boolean.mi_scale_apple_health_enabled
@@ -38,7 +45,12 @@ automation:
       # Ignore the initial state restore that happens on HA startup.
       - condition: template
         value_template: >
-          {{ trigger.from_state.state not in ['unknown','unavailable',None] }}
+          {{ trigger.from_state.state not in ['unknown','unavailable','',None] }}
+      # Require a real impedance value (drops the null->something or
+      # something->null transitions that happen at the start of each weighing).
+      - condition: numeric_state
+        entity_id: sensor.bathroom_scale_bathroom_scale_impedance
+        above: 0
       # Require at least a reasonable weight value, so stale/empty readings
       # never spam the phone.
       - condition: numeric_state
