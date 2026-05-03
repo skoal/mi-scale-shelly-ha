@@ -146,4 +146,4 @@ The Xiaomi/Zepp Life body-composition formulas come from the reverse-engineering
 
 ## License
 
-No license file is bundled. If you want to use this commercially or redistribute, open an issue.
+[Apache License 2.0](LICENSE). Copyright 2026 Antal Gergely.
